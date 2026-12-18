@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#090d18">
+  <title>GLA Wanted Team Builder</title>
+  <link rel="stylesheet" href="./css/style.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <button class="brand" id="brandButton" type="button" aria-label="Voltar para Wanteds">
+        <span class="brand-mark">☠</span>
+        <span>
+          <strong>GLA</strong>
+          <small>Wanted Team Builder</small>
+        </span>
+      </button>
+      <div class="header-actions">
+        <button class="icon-button" id="clearButton" type="button" title="Limpar seleções">
+          <span aria-hidden="true">↻</span><span class="button-label">Limpar</span>
+        </button>
+        <button class="icon-button" id="nativeShareButton" type="button" title="Compartilhar">
+          <span aria-hidden="true">↗</span><span class="button-label">Compartilhar</span>
+        </button>
+        <button class="primary-button" id="copyButton" type="button">
+          <span aria-hidden="true">⧉</span> Copiar link
+        </button>
+      </div>
+    </header>
+
+    <main>
+      <section class="wanted-view" id="wantedView">
+        <div class="hero">
+          <div>
+            <p class="eyebrow">Plan your crew</p>
+            <h1>Wanted <span>Targets</span></h1>
+            <p class="hero-copy">Monte manualmente suas equipes para cada desafio.</p>
+          </div>
+          <div class="progress-card" aria-live="polite">
+            <strong id="progressValue">0/54</strong>
+            <span>Wanteds configurados</span>
+            <div class="progress-track"><i id="progressBar"></i></div>
+          </div>
+        </div>
+
+        <div class="toolbar">
+          <label class="search-box">
+            <span aria-hidden="true">⌕</span>
+            <input id="wantedSearch" type="search" placeholder="Buscar Wanted..." autocomplete="off">
+          </label>
+          <div class="filter-group" aria-label="Filtro de Wanted">
+            <button class="filter-button active" type="button" data-filter="all">Todos</button>
+            <button class="filter-button" type="button" data-filter="selected">Selecionados</button>
+            <button class="filter-button" type="button" data-filter="empty">Sem seleção</button>
+          </div>
+        </div>
+
+        <div class="wanted-grid" id="wantedGrid"></div>
+      </section>
+
+      <section class="builder-view hidden" id="builderView">
+        <button class="back-button" id="backButton" type="button"><span>←</span> Todos os Wanteds</button>
+        <div class="builder-hero" id="builderHero"></div>
+        <section class="selected-panel" id="selectedPanel" aria-labelledby="selectedHeading">
+          <div class="selected-panel-header">
+            <div class="selected-panel-title">
+              <span class="eyebrow">Suas escolhas para este wanted</span>
+              <h3 id="selectedHeading">Equipe selecionada</h3>
+            </div>
+            <span class="selected-panel-count"><strong id="selectedPanelCount">0</strong><span>na equipe</span></span>
+          </div>
+          <div class="selected-character-list" id="selectedCharacterList"></div>
+        </section>
+        <details class="character-selector" id="characterSelector" open>
+          <summary class="selector-heading">
+            <span class="selector-heading-copy">
+              <span class="eyebrow">Montar equipe</span>
+              <strong>Escolher personagens</strong>
+              <small>Escolha personagens disponíveis para adicionar à equipe.</small>
+            </span>
+            <span class="selector-heading-action">
+              <span id="selectorCount">105 personagens</span>
+              <span class="selector-chevron" aria-hidden="true">⌄</span>
+            </span>
+          </summary>
+          <div class="selector-content">
+            <div class="toolbar character-toolbar">
+              <label class="search-box">
+                <span aria-hidden="true">⌕</span>
+                <input id="characterSearch" type="search" placeholder="Buscar personagem..." autocomplete="off">
+              </label>
+              <select id="tierFilter" class="tier-filter" aria-label="Filtrar por tier">
+                <option value="all">Todos os tiers</option>
+                <option value="diamond">Diamond</option>
+                <option value="gold">Gold</option>
+                <option value="silver">Silver</option>
+                <option value="bronze">Bronze</option>
+              </select>
+            </div>
+            <div class="character-grid" id="characterGrid"></div>
+          </div>
+        </details>
+      </section>
+    </main>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="./js/wanteds.js"></script>
+  <script src="./js/characters.js"></script>
+  <script src="./js/selection.js"></script>
+  <script src="./js/sharing.js"></script>
+  <script src="./js/app.js"></script>
+</body>
+</html>
