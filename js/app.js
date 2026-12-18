@@ -1,4 +1,4 @@
-(() => {
+(async () => {
   const THEME_STORAGE_KEY = "gla-theme-v1";
   const themeToggleButton = document.querySelector("#themeToggleButton");
   const themeToggleIcon = themeToggleButton.querySelector(".theme-toggle-icon");
@@ -17,8 +17,18 @@
 
   const wanteds = window.GLA_WANTEDS;
   const characters = window.GLA_CHARACTERS;
-  const linkedSelections = window.GLASharing.readUrl();
-  const sharedWantedId = window.GLASharing.readTarget();
+  let sharedLinkError = null;
+  const remoteSharedConfig = await window.GLASharing.readShareFromUrl().catch(error => {
+    sharedLinkError = error;
+    console.error("Could not load the shared configuration.", error);
+    return null;
+  });
+  const linkedSelections = remoteSharedConfig
+    ? remoteSharedConfig.selections
+    : window.GLASharing.readUrl();
+  const sharedWantedId = remoteSharedConfig
+    ? remoteSharedConfig.targetWantedId
+    : window.GLASharing.readTarget();
   let selections = window.GLASelection.load();
   const usedCharacters = window.GLASelection.loadUsed();
   let uniqueCharacterUsage = window.GLASelection.loadUniqueUsage();
@@ -36,17 +46,38 @@
     selections = linkedSelections;
     window.GLASelection.save(selections);
   }
-  if (linkedSelections && !sharedWantedId) {
-    window.GLASharing.updateUrl(selections);
-  }
 
   notes = window.GLASelection.loadNotes(selections);
+  const linkedNotes = remoteSharedConfig
+    ? remoteSharedConfig.notes
+    : await window.GLASharing.readNotesFromUrl(selections);
+  if (linkedNotes !== null) {
+    if (sharedWantedId) {
+      const mergedNotes = {
+        characters: { ...notes.characters },
+        wanteds: { ...notes.wanteds }
+      };
+      delete mergedNotes.characters[sharedWantedId];
+      delete mergedNotes.wanteds[sharedWantedId];
+      if (linkedNotes.characters[sharedWantedId]) {
+        mergedNotes.characters[sharedWantedId] = linkedNotes.characters[sharedWantedId];
+      }
+      if (linkedNotes.wanteds[sharedWantedId]) {
+        mergedNotes.wanteds[sharedWantedId] = linkedNotes.wanteds[sharedWantedId];
+      }
+      notes = mergedNotes;
+    } else {
+      notes = linkedNotes;
+    }
+  }
   notes = window.GLASelection.saveNotes(notes, selections);
 
   const wantedGrid = document.querySelector("#wantedGrid");
   const usedCharactersPanel = document.querySelector("#usedCharactersPanel");
   const usedCharacterList = document.querySelector("#usedCharacterList");
   const characterGrid = document.querySelector("#characterGrid");
+  const selectedCharacterList = document.querySelector("#selectedCharacterList");
+  const noteTooltip = document.querySelector("#noteTooltip");
   const wantedView = document.querySelector("#wantedView");
   const builderView = document.querySelector("#builderView");
   const wantedSearch = document.querySelector("#wantedSearch");
@@ -55,11 +86,18 @@
   const usageLimitToggle = document.querySelector("#usageLimitToggle");
   const noteDialog = document.querySelector("#characterNoteDialog");
   const noteForm = document.querySelector("#characterNoteForm");
+  const noteContext = document.querySelector("#characterNoteContext");
   const noteHeading = document.querySelector("#characterNoteHeading");
+  const noteDescription = document.querySelector("#characterNoteDescription");
   const noteText = document.querySelector("#characterNoteText");
   const deleteNoteButton = document.querySelector("#deleteCharacterNote");
   let editingNote = null;
   let usedResetTimer = null;
+  let activeNoteTooltipTarget = null;
+  let shareUpdateTimer = null;
+  let shareUpdateRevision = 0;
+  let shareUpdateInProgress = false;
+  let shareUpdatePending = false;
 
   function characterById(id) {
     return characters.find(character => character.id === id);
@@ -102,8 +140,65 @@
   }
 
   function updateShareUrl() {
-    const targetWantedId = shareTargetWantedId === activeWantedId ? shareTargetWantedId : null;
-    window.GLASharing.updateUrl(selections, targetWantedId);
+    if (!window.GLASharing.isApiConfigured()) return;
+    shareUpdateRevision += 1;
+    const revision = shareUpdateRevision;
+    clearTimeout(shareUpdateTimer);
+    shareUpdateTimer = setTimeout(() => persistShareUrl(revision), 500);
+  }
+
+  async function persistShareUrl(revision) {
+    shareUpdateTimer = null;
+    if (revision !== shareUpdateRevision) return;
+    if (shareUpdateInProgress) {
+      shareUpdatePending = true;
+      return;
+    }
+
+    shareUpdateInProgress = true;
+    const isTargetShare = Boolean(shareTargetWantedId) && shareTargetWantedId === activeWantedId;
+    const targetWantedId = isTargetShare ? shareTargetWantedId : null;
+    const sharedSelections = JSON.parse(JSON.stringify(isTargetShare
+      ? { [activeWantedId]: selections[activeWantedId] || [] }
+      : selections));
+    const sharedNotes = JSON.parse(JSON.stringify(isTargetShare
+      ? notesForWanted(activeWantedId)
+      : notes));
+    try {
+      await window.GLASharing.updateUrl(sharedSelections, targetWantedId, sharedNotes);
+    } catch (error) {
+      console.error("Could not update the share link.", error);
+      if (revision === shareUpdateRevision) showToast(shareErrorMessage(error));
+    } finally {
+      shareUpdateInProgress = false;
+      if (shareUpdatePending || revision !== shareUpdateRevision) {
+        shareUpdatePending = false;
+        if (!shareUpdateTimer) {
+          const nextRevision = shareUpdateRevision;
+          shareUpdateTimer = setTimeout(() => persistShareUrl(nextRevision), 0);
+        }
+      }
+    }
+  }
+
+  function shareErrorMessage(error) {
+    if (error.code === "SHARE_API_NOT_CONFIGURED") {
+      return "Configure a URL da API de compartilhamento em js/share-config.js.";
+    }
+    if (error.status === 404) return "Este compartilhamento não foi encontrado.";
+    if (error.code === "SHARE_API_TIMEOUT") return "A API de compartilhamento demorou para responder.";
+    return "Não foi possível concluir o compartilhamento. Tente novamente.";
+  }
+
+  function notesForWanted(wantedId) {
+    return {
+      characters: notes.characters[wantedId]
+        ? { [wantedId]: notes.characters[wantedId] }
+        : {},
+      wanteds: notes.wanteds[wantedId]
+        ? { [wantedId]: notes.wanteds[wantedId] }
+        : {}
+    };
   }
 
   function renderWanteds() {
@@ -210,6 +305,7 @@
   }
 
   function renderSelectedCharacters(wanted) {
+    hideNoteTooltip();
     const selectedIds = selections[wanted.id] || [];
     const count = document.querySelector("#selectedPanelCount");
     const list = document.querySelector("#selectedCharacterList");
@@ -225,7 +321,7 @@
       const character = characterById(characterId);
       if (!character) return "";
       const isUsed = usedCharacters.has(character.id);
-      const note = notes[wanted.id] && notes[wanted.id][character.id] || "";
+      const note = window.GLASelection.getCharacterNote(notes, wanted.id, character.id);
       const usedAction = isUsed ? "Marcar como disponível novamente" : "Marcar como usado";
       return `
         <div class="selected-character-chip ${isUsed ? "used" : ""} ${note ? "has-note" : ""}" data-selected-character="${character.id}">
@@ -239,35 +335,117 @@
             aria-label="${note ? "Editar nota de" : "Adicionar nota para"} ${escapeHtml(character.name)}"
             title="${note ? "Editar nota" : "Adicionar nota"}">✎</button>
           <button class="selected-character-remove" type="button" aria-label="Remover ${escapeHtml(character.name)}" title="Remover da equipe">×</button>
-          ${note ? `<div class="selected-character-note-preview" title="${escapeHtml(note)}">${escapeHtml(note)}</div>` : ""}
+          ${note ? `<div class="selected-character-note-preview" tabindex="0" role="note"
+            aria-label="Nota completa de ${escapeHtml(character.name)}: ${escapeHtml(note)}"
+            data-note-tooltip="${escapeHtml(note)}">${escapeHtml(note)}</div>` : ""}
         </div>`;
     }).join("");
+  }
+
+  function positionNoteTooltip(target) {
+    const targetRect = target.getBoundingClientRect();
+    const tooltipRect = noteTooltip.getBoundingClientRect();
+    const margin = 12;
+    const gap = 10;
+    const above = targetRect.top - tooltipRect.height - gap;
+    const below = targetRect.bottom + gap;
+    const maxTop = window.innerHeight - tooltipRect.height - margin;
+    const top = above >= margin
+      ? above
+      : below <= maxTop
+        ? below
+        : Math.max(margin, Math.min(above, maxTop));
+    const left = Math.max(
+      margin,
+      Math.min(
+        targetRect.left + (targetRect.width - tooltipRect.width) / 2,
+        window.innerWidth - tooltipRect.width - margin
+      )
+    );
+    noteTooltip.style.left = `${left}px`;
+    noteTooltip.style.top = `${top}px`;
+  }
+
+  function showNoteTooltip(target) {
+    const note = target.dataset.noteTooltip;
+    if (!note) return;
+    activeNoteTooltipTarget = target;
+    noteTooltip.textContent = note;
+    noteTooltip.style.left = "0px";
+    noteTooltip.style.top = "0px";
+    noteTooltip.classList.add("visible");
+    noteTooltip.setAttribute("aria-hidden", "false");
+    positionNoteTooltip(target);
+  }
+
+  function hideNoteTooltip(target) {
+    if (target && activeNoteTooltipTarget !== target) return;
+    activeNoteTooltipTarget = null;
+    noteTooltip.classList.remove("visible");
+    noteTooltip.setAttribute("aria-hidden", "true");
   }
 
   function openCharacterNote(characterId) {
     const wanted = wantedById(activeWantedId);
     const character = characterById(characterId);
     if (!wanted || !character) return;
-    editingNote = { wantedId: wanted.id, characterId };
+    editingNote = { type: "character", wantedId: wanted.id, characterId };
+    noteContext.textContent = "Nota deste personagem";
     noteHeading.textContent = character.name;
-    noteText.value = notes[wanted.id] && notes[wanted.id][characterId] || "";
+    noteDescription.textContent = "Esta nota fica salva apenas neste Wanted e será incluída no link compartilhado.";
+    noteText.value = window.GLASelection.getCharacterNote(notes, wanted.id, characterId);
     deleteNoteButton.classList.toggle("hidden", !noteText.value.trim());
     noteDialog.showModal();
     noteText.focus();
   }
 
-  function saveCharacterNote() {
+  function openWantedNote() {
+    const wanted = wantedById(activeWantedId);
+    if (!wanted) return;
+    editingNote = { type: "wanted", wantedId: wanted.id };
+    noteContext.textContent = "Nota deste Wanted";
+    noteHeading.textContent = wanted.name;
+    noteDescription.textContent = "Esta nota fica salva neste Wanted mesmo sem personagens selecionados e será incluída no link compartilhado.";
+    noteText.value = window.GLASelection.getWantedNote(notes, wanted.id);
+    deleteNoteButton.classList.toggle("hidden", !noteText.value.trim());
+    noteDialog.showModal();
+    noteText.focus();
+  }
+
+  function saveNote() {
     if (!editingNote) return;
-    const { wantedId, characterId } = editingNote;
+    const { type, wantedId, characterId } = editingNote;
     const viewport = captureCharacterGridViewport();
     const note = noteText.value.trim();
-    notes = window.GLASelection.setNote(notes, wantedId, characterId, note);
+    notes = type === "wanted"
+      ? window.GLASelection.setWantedNote(notes, wantedId, note)
+      : window.GLASelection.setNote(notes, wantedId, characterId, note);
     notes = window.GLASelection.saveNotes(notes, selections);
     noteDialog.close();
     editingNote = null;
-    renderSelectedCharacters(wantedById(wantedId));
+    if (type === "character") renderSelectedCharacters(wantedById(wantedId));
+    else renderWantedNote(wantedById(wantedId));
     restoreCharacterGridViewport(viewport);
-    showToast(note ? "Nota salva neste Wanted." : "Nota removida deste Wanted.");
+    updateShareUrl();
+    showToast(note ? "Nota salva e incluída no link." : "Nota removida.");
+  }
+
+  function renderWantedNote(wanted) {
+    const button = document.querySelector("#wantedNoteButton");
+    const display = document.querySelector("#wantedNoteDisplay");
+    const displayText = document.querySelector("#wantedNoteDisplayText");
+    if (!wanted) return;
+    const hasNote = Boolean(window.GLASelection.getWantedNote(notes, wanted.id));
+    if (button) {
+      button.classList.toggle("has-note", hasNote);
+      button.innerHTML = `<span aria-hidden="true">✎</span> ${hasNote ? "Editar nota do Wanted" : "Adicionar nota ao Wanted"}`;
+      button.title = hasNote ? "Editar a nota deste Wanted" : "Adicionar uma nota para este Wanted";
+      button.setAttribute("aria-label", button.title);
+    }
+    if (display && displayText) {
+      displayText.textContent = window.GLASelection.getWantedNote(notes, wanted.id);
+      display.classList.toggle("hidden", !hasNote);
+    }
   }
 
   function openWanted(wantedId) {
@@ -280,16 +458,26 @@
         <p class="eyebrow">Wanted alvo</p>
         <h2>${escapeHtml(wanted.name)}</h2>
         <p>Escolha os personagens que deseja levar para este confronto.</p>
-        <button class="wanted-share-button" id="shareWantedButton" type="button"
-          title="Copiar um link contendo somente as escolhas deste Wanted">
-          <span aria-hidden="true">↗</span> Compartilhar apenas este Wanted
-        </button>
+        <div class="wanted-hero-actions">
+          <button class="wanted-share-button wanted-note-button" id="wantedNoteButton" type="button"></button>
+          <button class="wanted-share-button" id="shareWantedButton" type="button"
+            title="Copiar um link contendo somente as escolhas deste Wanted">
+            <span aria-hidden="true">↗</span> Compartilhar apenas este Wanted
+          </button>
+        </div>
+        <aside class="wanted-note-display hidden" id="wantedNoteDisplay" role="note"
+          aria-label="Nota deste Wanted">
+          <strong>Nota do Wanted</strong>
+          <p id="wantedNoteDisplayText"></p>
+        </aside>
       </div>`;
     characterSearch.value = "";
     tierFilter.value = "all";
     wantedView.classList.add("hidden");
     builderView.classList.remove("hidden");
     document.querySelector("#shareWantedButton").addEventListener("click", shareCurrentWanted);
+    document.querySelector("#wantedNoteButton").addEventListener("click", openWantedNote);
+    renderWantedNote(wanted);
     renderCharacters();
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -338,6 +526,18 @@
     showToast.timer = setTimeout(() => toast.classList.remove("show"), 2400);
   }
 
+  async function withBusyButton(button, action) {
+    if (!button || button.disabled) return;
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
+    try {
+      await action();
+    } finally {
+      button.disabled = false;
+      button.removeAttribute("aria-busy");
+    }
+  }
+
   function refreshUsedCharacters() {
     const currentUsed = window.GLASelection.loadUsed();
     const changed = currentUsed.size !== usedCharacters.size ||
@@ -367,16 +567,21 @@
 
   async function shareCurrentWanted() {
     const wantedSelections = selections[activeWantedId] || [];
-    if (!wantedSelections.length) {
-      showToast("Selecione ao menos um personagem para compartilhar este Wanted.");
+    const wantedNotes = notesForWanted(activeWantedId);
+    if (!wantedSelections.length && !Object.keys(wantedNotes.wanteds).length &&
+        !Object.keys(wantedNotes.characters).length) {
+      showToast("Adicione uma seleção ou nota para compartilhar este Wanted.");
       return;
     }
-    try {
-      await window.GLASharing.copy({ [activeWantedId]: wantedSelections }, activeWantedId);
-      showToast("Link somente deste Wanted copiado!");
-    } catch {
-      showToast("Não foi possível copiar o link deste Wanted.");
-    }
+    const button = document.querySelector("#shareWantedButton");
+    await withBusyButton(button, async () => {
+      try {
+        await window.GLASharing.copy({ [activeWantedId]: wantedSelections }, activeWantedId, wantedNotes);
+        showToast("Link somente deste Wanted copiado!");
+      } catch (error) {
+        showToast(shareErrorMessage(error));
+      }
+    });
   }
 
   wantedGrid.addEventListener("click", event => {
@@ -401,7 +606,7 @@
     const card = event.target.closest("[data-character-id]");
     if (card) toggleCharacter(card.dataset.characterId);
   });
-  document.querySelector("#selectedCharacterList").addEventListener("click", event => {
+  selectedCharacterList.addEventListener("click", event => {
     if (!activeWantedId) return;
     const chip = event.target.closest("[data-selected-character]");
     if (!chip) return;
@@ -414,18 +619,56 @@
       toggleCharacterUsed(characterId);
     }
   });
+  selectedCharacterList.addEventListener("pointerover", event => {
+    const preview = event.target.closest(".selected-character-note-preview");
+    if (!preview || preview.contains(event.relatedTarget)) return;
+    showNoteTooltip(preview);
+  });
+  selectedCharacterList.addEventListener("pointerout", event => {
+    const preview = event.target.closest(".selected-character-note-preview");
+    if (!preview || preview.contains(event.relatedTarget) || noteTooltip.contains(event.relatedTarget)) return;
+    if (document.activeElement !== preview) hideNoteTooltip(preview);
+  });
+  selectedCharacterList.addEventListener("focusin", event => {
+    const preview = event.target.closest(".selected-character-note-preview");
+    if (preview) showNoteTooltip(preview);
+  });
+  selectedCharacterList.addEventListener("focusout", event => {
+    const preview = event.target.closest(".selected-character-note-preview");
+    if (!preview || preview.contains(event.relatedTarget)) return;
+    requestAnimationFrame(() => {
+      if (document.activeElement !== preview && !preview.matches(":hover") && !noteTooltip.matches(":hover")) {
+        hideNoteTooltip(preview);
+      }
+    });
+  });
+  noteTooltip.addEventListener("pointerleave", () => {
+    const target = activeNoteTooltipTarget;
+    if (target && document.activeElement !== target && !target.matches(":hover")) {
+      hideNoteTooltip(target);
+    }
+  });
+  window.addEventListener("scroll", event => {
+    if (noteTooltip.contains(event.target)) return;
+    if (activeNoteTooltipTarget === document.activeElement) {
+      positionNoteTooltip(activeNoteTooltipTarget);
+    } else {
+      hideNoteTooltip();
+    }
+  }, true);
+  window.addEventListener("resize", () => hideNoteTooltip());
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) refreshUsedCharacters();
   });
   noteForm.addEventListener("submit", event => {
     event.preventDefault();
-    saveCharacterNote();
+    saveNote();
   });
   noteDialog.addEventListener("close", () => { editingNote = null; });
   document.querySelector("#cancelCharacterNote").addEventListener("click", () => noteDialog.close());
   deleteNoteButton.addEventListener("click", () => {
     noteText.value = "";
-    saveCharacterNote();
+    saveNote();
   });
   document.querySelector("#backButton").addEventListener("click", closeBuilder);
   document.querySelector("#brandButton").addEventListener("click", closeBuilder);
@@ -448,33 +691,39 @@
     }
     selections = {};
     window.GLASelection.clear();
-    notes = window.GLASelection.saveNotes({}, selections);
+    notes = window.GLASelection.saveNotes(notes, selections);
     renderWanteds();
     updateShareUrl();
     if (activeWantedId) renderCharacters(true);
     showToast("Todas as seleções foram removidas.");
   });
 
-  document.querySelector("#copyButton").addEventListener("click", async () => {
-    try {
-      await window.GLASharing.copy(selections);
-      showToast("Link copiado para a área de transferência!");
-    } catch {
-      showToast("Não foi possível copiar o link.");
-    }
+  document.querySelector("#copyButton").addEventListener("click", async event => {
+    const button = event.currentTarget;
+    await withBusyButton(button, async () => {
+      try {
+        await window.GLASharing.copy(selections, null, notes);
+        showToast("Link copiado para a área de transferência!");
+      } catch (error) {
+        showToast(shareErrorMessage(error));
+      }
+    });
   });
 
-  document.querySelector("#nativeShareButton").addEventListener("click", async () => {
+  document.querySelector("#nativeShareButton").addEventListener("click", async event => {
     if (!navigator.share) {
       showToast("Compartilhamento nativo não disponível.");
       return;
     }
-    try {
-      await window.GLASharing.nativeShare(selections);
-      showToast("Compartilhamento enviado!");
-    } catch (error) {
-      if (error.name !== "AbortError") showToast("Não foi possível compartilhar.");
-    }
+    const button = event.currentTarget;
+    await withBusyButton(button, async () => {
+      try {
+        await window.GLASharing.nativeShare(selections, null, notes);
+        showToast("Compartilhamento enviado!");
+      } catch (error) {
+        if (error.name !== "AbortError") showToast(shareErrorMessage(error));
+      }
+    });
   });
 
   document.addEventListener("error", event => {
@@ -488,5 +737,6 @@
   renderWanteds();
   renderUsedCharacters();
   scheduleUsedReset();
+  if (sharedLinkError) showToast(shareErrorMessage(sharedLinkError));
   if (sharedWantedId) openWanted(sharedWantedId);
 })();

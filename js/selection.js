@@ -70,21 +70,37 @@ window.GLASelection = (() => {
   }
 
   function sanitizeNotes(raw, selections) {
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
-    const clean = {};
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { characters: {}, wanteds: {} };
+    const hasSections = Object.prototype.hasOwnProperty.call(raw, "characters") ||
+      Object.prototype.hasOwnProperty.call(raw, "wanteds");
+    const rawCharacterNotes = hasSections ? raw.characters : raw;
+    const rawWantedNotes = hasSections ? raw.wanteds : {};
+    const clean = { characters: {}, wanteds: {} };
     const wantedIds = new Set(window.GLA_WANTEDS.map(wanted => wanted.id));
     const characterIds = new Set(window.GLA_CHARACTERS.map(character => character.id));
-    Object.entries(raw).forEach(([wantedId, wantedNotes]) => {
-      if (!wantedIds.has(wantedId) || !wantedNotes || typeof wantedNotes !== "object" || Array.isArray(wantedNotes)) return;
-      const selected = new Set(selections[wantedId] || []);
-      const valid = {};
-      Object.entries(wantedNotes).forEach(([characterId, note]) => {
-        if (!characterIds.has(characterId) || !selected.has(characterId) || typeof note !== "string") return;
-        const text = note.trim().slice(0, 500);
-        if (text) valid[characterId] = text;
+
+    if (rawCharacterNotes && typeof rawCharacterNotes === "object" && !Array.isArray(rawCharacterNotes)) {
+      Object.entries(rawCharacterNotes).forEach(([wantedId, wantedNotes]) => {
+        if (!wantedIds.has(wantedId) || !wantedNotes || typeof wantedNotes !== "object" || Array.isArray(wantedNotes)) return;
+        const selected = new Set(selections[wantedId] || []);
+        const valid = {};
+        Object.entries(wantedNotes).forEach(([characterId, note]) => {
+          if (!characterIds.has(characterId) || !selected.has(characterId) || typeof note !== "string") return;
+          const text = note.trim().slice(0, 500);
+          if (text) valid[characterId] = text;
+        });
+        if (Object.keys(valid).length) clean.characters[wantedId] = valid;
       });
-      if (Object.keys(valid).length) clean[wantedId] = valid;
-    });
+    }
+
+    if (rawWantedNotes && typeof rawWantedNotes === "object" && !Array.isArray(rawWantedNotes)) {
+      Object.entries(rawWantedNotes).forEach(([wantedId, note]) => {
+        if (!wantedIds.has(wantedId) || typeof note !== "string") return;
+        const text = note.trim().slice(0, 500);
+        if (text) clean.wanteds[wantedId] = text;
+      });
+    }
+
     return clean;
   }
 
@@ -92,13 +108,13 @@ window.GLASelection = (() => {
     try {
       return sanitizeNotes(JSON.parse(localStorage.getItem(NOTES_STORAGE_KEY) || "{}"), selections);
     } catch {
-      return {};
+      return { characters: {}, wanteds: {} };
     }
   }
 
   function saveNotes(notes, selections) {
     const clean = sanitizeNotes(notes, selections);
-    if (!Object.keys(clean).length) {
+    if (!Object.keys(clean.characters).length && !Object.keys(clean.wanteds).length) {
       localStorage.removeItem(NOTES_STORAGE_KEY);
       return clean;
     }
@@ -107,14 +123,36 @@ window.GLASelection = (() => {
   }
 
   function setNote(notes, wantedId, characterId, text) {
-    const next = { ...notes };
-    const wantedNotes = { ...(next[wantedId] || {}) };
+    const next = {
+      characters: { ...(notes.characters || {}) },
+      wanteds: { ...(notes.wanteds || {}) }
+    };
+    const wantedNotes = { ...(next.characters[wantedId] || {}) };
     const note = typeof text === "string" ? text.trim().slice(0, 500) : "";
     if (note) wantedNotes[characterId] = note;
     else delete wantedNotes[characterId];
-    if (Object.keys(wantedNotes).length) next[wantedId] = wantedNotes;
-    else delete next[wantedId];
+    if (Object.keys(wantedNotes).length) next.characters[wantedId] = wantedNotes;
+    else delete next.characters[wantedId];
     return next;
+  }
+
+  function setWantedNote(notes, wantedId, text) {
+    const next = {
+      characters: { ...(notes.characters || {}) },
+      wanteds: { ...(notes.wanteds || {}) }
+    };
+    const note = typeof text === "string" ? text.trim().slice(0, 500) : "";
+    if (note) next.wanteds[wantedId] = note;
+    else delete next.wanteds[wantedId];
+    return next;
+  }
+
+  function getCharacterNote(notes, wantedId, characterId) {
+    return notes.characters[wantedId] && notes.characters[wantedId][characterId] || "";
+  }
+
+  function getWantedNote(notes, wantedId) {
+    return notes.wanteds[wantedId] || "";
   }
 
   function loadUsed() {
@@ -170,6 +208,7 @@ window.GLASelection = (() => {
   return {
     STORAGE_KEY, USED_STORAGE_KEY, UNIQUE_USAGE_STORAGE_KEY, NOTES_STORAGE_KEY,
     load, save, clear, loadUsed, saveUsed, getNextUsedResetAt, loadUniqueUsage, saveUniqueUsage,
-    loadNotes, saveNotes, setNote, sanitize, toggle
+    loadNotes, saveNotes, setNote, setWantedNote, getCharacterNote, getWantedNote, sanitizeNotes,
+    sanitize, toggle
   };
 })();

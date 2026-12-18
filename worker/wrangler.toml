@@ -1,0 +1,19 @@
+name = "gla-wanteds-share-api"
+main = "src/index.mjs"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[vars]
+ALLOWED_ORIGINS = "https://sanzenkai01.github.io,http://127.0.0.1:8000,http://localhost:8000"
+
+[[kv_namespaces]]
+binding = "SHARES"
+id = "8bf701e931c244f4a592d6e968e556c7"
+
+[[durable_objects.bindings]]
+name = "SHARE_RECORDS"
+class_name = "ShareRecord"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ShareRecord"]

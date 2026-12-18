@@ -256,6 +256,352 @@ window.GLASharing = (() => {
     return window.GLASelection.sanitize(JSON.parse(new TextDecoder().decode(bytes)));
   }
 
+  function encodeBase64Url(bytes) {
+    let binary = "";
+    for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+      binary += String.fromCharCode(...bytes.slice(offset, offset + 0x8000));
+    }
+    return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+  }
+
+  async function encodeDeflateNotesData(value) {
+    if (!window.CompressionStream || !window.DecompressionStream || !window.Blob || !window.Response) return "";
+    const formats = [
+      { name: "deflate-raw", prefix: "6" },
+      { name: "deflate", prefix: "5" }
+    ];
+    for (const format of formats) {
+      try {
+        const stream = new window.Blob([new TextEncoder().encode(value)])
+          .stream()
+          .pipeThrough(new window.CompressionStream(format.name));
+        const bytes = new Uint8Array(await new window.Response(stream).arrayBuffer());
+        return `${format.prefix}${encodeBase64Url(bytes)}`;
+      } catch (error) {
+        if (format.name === "deflate") {
+          console.warn("Native compression failed; using the built-in note codec.", error);
+        }
+      }
+    }
+    return "";
+  }
+
+  async function encodeNotesData(notes, selections) {
+    const clean = window.GLASelection.sanitizeNotes(notes, selections);
+    const wantedIndexes = new Map(window.GLA_WANTEDS.map((wanted, index) => [wanted.id, index]));
+    const characterIndexes = new Map(window.GLA_CHARACTERS.map((character, index) => [character.id, index]));
+    const records = [];
+
+    window.GLA_WANTEDS.forEach(wanted => {
+      const wantedIndex = wantedIndexes.get(wanted.id);
+      Object.entries(clean.characters[wanted.id] || {}).forEach(([characterId, text]) => {
+        const characterIndex = characterIndexes.get(characterId);
+        if (characterIndex !== undefined) {
+          records.push(`c.${wantedIndex}.${characterIndex}.${text.length}.${text}.`);
+        }
+      });
+      if (clean.wanteds[wanted.id]) {
+        const text = clean.wanteds[wanted.id];
+        records.push(`w.${wantedIndex}.${text.length}.${text}.`);
+      }
+    });
+
+    if (!records.length) return "";
+    const raw = `2.${records.length}.${records.join("")}`;
+    const compressed = encodeCompressedNotesData(raw);
+    const candidates = [raw, compressed];
+    const shortestCurrent = candidates.reduce((shortest, candidate) =>
+      new URLSearchParams([["n", candidate]]).toString().length <
+        new URLSearchParams([["n", shortest]]).toString().length
+        ? candidate
+        : shortest
+    );
+    if (new URLSearchParams([["n", shortestCurrent]]).toString().length > 32) {
+      const deflated = await encodeDeflateNotesData(raw);
+      if (deflated) candidates.push(deflated);
+    }
+    return candidates.reduce((shortest, candidate) =>
+      new URLSearchParams([["n", candidate]]).toString().length <
+        new URLSearchParams([["n", shortest]]).toString().length
+        ? candidate
+        : shortest
+    );
+  }
+
+  function encodeCompressedNotesData(value) {
+    const input = new TextEncoder().encode(value);
+    const output = [
+      (input.length >>> 24) & 255,
+      (input.length >>> 16) & 255,
+      (input.length >>> 8) & 255,
+      input.length & 255
+    ];
+    let currentByte = 0;
+    let bitsInByte = 0;
+
+    const writeBits = (value, width) => {
+      for (let shift = width - 1; shift >= 0; shift -= 1) {
+        currentByte = (currentByte << 1) | ((value >> shift) & 1);
+        bitsInByte += 1;
+        if (bitsInByte === 8) {
+          output.push(currentByte);
+          currentByte = 0;
+          bitsInByte = 0;
+        }
+      }
+    };
+    const positionsByKey = new Map();
+    const rememberPosition = position => {
+      if (position + 2 >= input.length) return;
+      const key = (input[position] << 16) | (input[position + 1] << 8) | input[position + 2];
+      let positions = positionsByKey.get(key);
+      if (!positions) {
+        positions = [];
+        positionsByKey.set(key, positions);
+      }
+      positions.push(position);
+      if (positions.length > 128) positions.splice(0, positions.length - 64);
+    };
+
+    for (let position = 0; position < input.length;) {
+      let bestLength = 0;
+      let bestDistance = 0;
+      if (position + 2 < input.length) {
+        const key = (input[position] << 16) | (input[position + 1] << 8) | input[position + 2];
+        const positions = positionsByKey.get(key) || [];
+        const maxLength = Math.min(273, input.length - position);
+        let candidates = 0;
+        for (let index = positions.length - 1; index >= 0 && candidates < 64; index -= 1) {
+          const previous = positions[index];
+          const distance = position - previous;
+          if (distance > 4096) break;
+          candidates += 1;
+          let length = 0;
+          while (length < maxLength && input[previous + length] === input[position + length]) {
+            length += 1;
+          }
+          if (length > bestLength) {
+            bestLength = length;
+            bestDistance = distance;
+            if (length === maxLength) break;
+          }
+        }
+      }
+
+      let consumed = 1;
+      if (bestLength >= 3) {
+        writeBits(1, 1);
+        writeBits(bestDistance - 1, 12);
+        if (bestLength <= 17) {
+          writeBits(bestLength - 3, 4);
+        } else {
+          writeBits(15, 4);
+          writeBits(bestLength - 18, 8);
+        }
+        consumed = bestLength;
+      } else {
+        writeBits(0, 1);
+        writeBits(input[position], 8);
+      }
+      for (let index = 0; index < consumed; index += 1) rememberPosition(position + index);
+      position += consumed;
+    }
+
+    if (bitsInByte) output.push(currentByte << (8 - bitsInByte));
+    const encoded = encodeBase64Url(output);
+    return `4${encoded}`;
+  }
+
+  function decodeCompactNotesData(encoded, selections) {
+    let offset = 0;
+    const readField = () => {
+      const end = encoded.indexOf(".", offset);
+      if (end < 0) throw new Error("Invalid note link structure.");
+      const value = encoded.slice(offset, end);
+      offset = end + 1;
+      return value;
+    };
+    const readNumber = () => {
+      const value = readField();
+      if (!/^\d+$/.test(value)) throw new Error("Invalid note link number.");
+      const number = Number(value);
+      if (!Number.isSafeInteger(number)) throw new Error("Invalid note link number.");
+      return number;
+    };
+
+    if (readNumber() !== 2) throw new Error("Unsupported note link format.");
+    const recordCount = readNumber();
+    const maxRecordCount = window.GLA_WANTEDS.length * (window.GLA_CHARACTERS.length + 1);
+    if (recordCount > maxRecordCount) throw new Error("Too many notes in link.");
+    const notes = { characters: {}, wanteds: {} };
+
+    for (let index = 0; index < recordCount; index += 1) {
+      const type = readField();
+      const wantedIndex = readNumber();
+      const characterIndex = type === "c" ? readNumber() : null;
+      const textLength = readNumber();
+      if ((type !== "c" && type !== "w") || textLength > 500 ||
+          offset + textLength >= encoded.length) {
+        throw new Error("Invalid note link record.");
+      }
+      const text = encoded.slice(offset, offset + textLength);
+      offset += textLength;
+      if (encoded[offset] !== ".") throw new Error("Invalid note link terminator.");
+      offset += 1;
+
+      const wanted = window.GLA_WANTEDS[wantedIndex];
+      const character = type === "c" ? window.GLA_CHARACTERS[characterIndex] : null;
+      if (!wanted || (type === "c" && !character)) throw new Error("Unknown note target in link.");
+      if (type === "c") {
+        if (!notes.characters[wanted.id]) notes.characters[wanted.id] = {};
+        notes.characters[wanted.id][character.id] = text;
+      } else {
+        notes.wanteds[wanted.id] = text;
+      }
+    }
+
+    if (offset !== encoded.length) throw new Error("Unexpected data in note link.");
+    return window.GLASelection.sanitizeNotes(notes, selections);
+  }
+
+  function decodeCompressedNotesData(encoded, extendedMatches) {
+    if (!/^[34][A-Za-z0-9_-]+$/.test(encoded)) throw new Error("Invalid compressed note link.");
+    const payload = encoded.slice(1).replace(/-/g, "+").replace(/_/g, "/");
+    const binary = atob(payload.padEnd(Math.ceil(payload.length / 4) * 4, "="));
+    if (binary.length < 5) throw new Error("Invalid compressed note link.");
+    const bytes = Uint8Array.from(binary, character => character.charCodeAt(0));
+    const outputLength = bytes[0] * 0x1000000 + (bytes[1] << 16) + (bytes[2] << 8) + bytes[3];
+    const maxRecordCount = window.GLA_WANTEDS.length * (window.GLA_CHARACTERS.length + 1);
+    if (outputLength < 1 || outputLength > maxRecordCount * 1536 + 32) {
+      throw new Error("Invalid compressed note length.");
+    }
+
+    const output = new Uint8Array(outputLength);
+    let bitOffset = 32;
+    const totalBits = bytes.length * 8;
+    const readBits = width => {
+      if (bitOffset + width > totalBits) throw new Error("Truncated compressed note link.");
+      let value = 0;
+      for (let index = 0; index < width; index += 1) {
+        const byte = bytes[Math.floor(bitOffset / 8)];
+        value = (value << 1) | ((byte >> (7 - (bitOffset % 8))) & 1);
+        bitOffset += 1;
+      }
+      return value;
+    };
+
+    let outputOffset = 0;
+    while (outputOffset < outputLength) {
+      if (readBits(1) === 0) {
+        output[outputOffset] = readBits(8);
+        outputOffset += 1;
+        continue;
+      }
+
+      const distance = readBits(12) + 1;
+      const lengthCode = readBits(4);
+      const length = extendedMatches && lengthCode === 15
+        ? readBits(8) + 18
+        : lengthCode + 3;
+      if (distance > outputOffset || outputOffset + length > outputLength) {
+        throw new Error("Invalid compressed note reference.");
+      }
+      for (let index = 0; index < length; index += 1) {
+        output[outputOffset] = output[outputOffset - distance];
+        outputOffset += 1;
+      }
+    }
+
+    const remainingBits = totalBits - bitOffset;
+    if (remainingBits > 7) throw new Error("Unexpected data in compressed note link.");
+    while (bitOffset < totalBits) {
+      if (readBits(1) !== 0) throw new Error("Invalid compressed note padding.");
+    }
+    return new TextDecoder("utf-8", { fatal: true }).decode(output);
+  }
+
+  async function decodeDeflateNotesData(encoded, format) {
+    if (!/^[56][A-Za-z0-9_-]+$/.test(encoded) ||
+        !window.DecompressionStream || !window.Blob || !window.Response) {
+      throw new Error("Unsupported compressed note link.");
+    }
+    const payload = encoded.slice(1).replace(/-/g, "+").replace(/_/g, "/");
+    const binary = atob(payload.padEnd(Math.ceil(payload.length / 4) * 4, "="));
+    const bytes = Uint8Array.from(binary, character => character.charCodeAt(0));
+    const stream = new window.Blob([bytes])
+      .stream()
+      .pipeThrough(new window.DecompressionStream(format));
+    const reader = stream.getReader();
+    const maxRecordCount = window.GLA_WANTEDS.length * (window.GLA_CHARACTERS.length + 1);
+    const maxOutputLength = maxRecordCount * 1536 + 32;
+    const chunks = [];
+    let outputLength = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      outputLength += value.length;
+      if (outputLength > maxOutputLength) {
+        await reader.cancel();
+        throw new Error("Compressed note link is too large.");
+      }
+      chunks.push(value);
+    }
+
+    const output = new Uint8Array(outputLength);
+    let offset = 0;
+    chunks.forEach(chunk => {
+      output.set(chunk, offset);
+      offset += chunk.length;
+    });
+    return new TextDecoder("utf-8", { fatal: true }).decode(output);
+  }
+
+  function decodeLegacyNotesData(encoded, selections) {
+    if (!encoded || !/^[A-Za-z0-9_-]+$/.test(encoded)) throw new Error("Invalid note link data.");
+    const normalized = encoded.replace(/-/g, "+").replace(/_/g, "/");
+    const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "=");
+    const binary = atob(padded);
+    const bytes = Uint8Array.from(binary, character => character.charCodeAt(0));
+    const data = JSON.parse(new TextDecoder().decode(bytes));
+    if (!Array.isArray(data) || data.length !== 2 || !Array.isArray(data[0]) || !Array.isArray(data[1])) {
+      throw new Error("Invalid note link structure.");
+    }
+
+    const notes = { characters: {}, wanteds: {} };
+    data[0].forEach(entry => {
+      if (!Array.isArray(entry) || entry.length !== 3 ||
+          !Number.isInteger(entry[0]) || !Number.isInteger(entry[1]) || typeof entry[2] !== "string") {
+        throw new Error("Invalid character note in link.");
+      }
+      const wanted = window.GLA_WANTEDS[entry[0]];
+      const character = window.GLA_CHARACTERS[entry[1]];
+      if (!wanted || !character) throw new Error("Unknown character note in link.");
+      if (!notes.characters[wanted.id]) notes.characters[wanted.id] = {};
+      notes.characters[wanted.id][character.id] = entry[2];
+    });
+    data[1].forEach(entry => {
+      if (!Array.isArray(entry) || entry.length !== 2 ||
+          !Number.isInteger(entry[0]) || typeof entry[1] !== "string") {
+        throw new Error("Invalid Wanted note in link.");
+      }
+      const wanted = window.GLA_WANTEDS[entry[0]];
+      if (!wanted) throw new Error("Unknown Wanted note in link.");
+      notes.wanteds[wanted.id] = entry[1];
+    });
+    return window.GLASelection.sanitizeNotes(notes, selections);
+  }
+
+  async function decodeNotesData(encoded, selections) {
+    if (!encoded) throw new Error("Invalid note link data.");
+    if (encoded.startsWith("6")) return decodeCompactNotesData(await decodeDeflateNotesData(encoded, "deflate-raw"), selections);
+    if (encoded.startsWith("5")) return decodeCompactNotesData(await decodeDeflateNotesData(encoded, "deflate"), selections);
+    if (encoded.startsWith("4")) return decodeCompactNotesData(decodeCompressedNotesData(encoded, true), selections);
+    if (encoded.startsWith("3")) return decodeCompactNotesData(decodeCompressedNotesData(encoded, false), selections);
+    return encoded.startsWith("2.")
+      ? decodeCompactNotesData(encoded, selections)
+      : decodeLegacyNotesData(encoded, selections);
+  }
+
   function readUrl() {
     const params = new URL(location.href).searchParams;
     const encoded = params.has("d") ? params.get("d") : params.get("data");
@@ -267,30 +613,165 @@ window.GLASharing = (() => {
     }
   }
 
+  async function readNotesFromUrl(selections) {
+    const params = new URL(location.href).searchParams;
+    if (!params.has("n")) return null;
+    try {
+      return await decodeNotesData(params.get("n"), selections);
+    } catch {
+      return null;
+    }
+  }
+
   function readTarget() {
     const targetId = new URL(location.href).searchParams.get("wanted");
     return window.GLA_WANTEDS.some(wanted => wanted.id === targetId) ? targetId : null;
   }
 
-  function createUrl(selections, targetWantedId = null) {
+  function isApiConfigured() {
+    return typeof window.GLA_SHARE_API_URL === "string" &&
+      window.GLA_SHARE_API_URL.trim().length > 0;
+  }
+
+  function getApiBaseUrl() {
+    if (!isApiConfigured()) {
+      const error = new Error("Configure a URL da API de compartilhamento em js/share-config.js.");
+      error.code = "SHARE_API_NOT_CONFIGURED";
+      throw error;
+    }
+    let url;
+    try {
+      url = new URL(window.GLA_SHARE_API_URL.trim());
+    } catch {
+      throw new Error("A URL da API de compartilhamento é inválida.");
+    }
+    if (url.protocol !== "https:" && url.protocol !== "http:") {
+      throw new Error("A URL da API deve usar HTTP ou HTTPS.");
+    }
+    return url.toString().replace(/\/+$/, "");
+  }
+
+  async function requestApi(path, options = {}) {
+    const apiBaseUrl = getApiBaseUrl();
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 20000);
+    let response;
+    try {
+      response = await fetch(`${apiBaseUrl}${path}`, {
+        ...options,
+        signal: controller.signal,
+        headers: {
+          ...(options.headers || {}),
+          Accept: "application/json"
+        }
+      });
+    } catch (error) {
+      const connectionError = new Error(error.name === "AbortError"
+        ? "A API de compartilhamento demorou demais para responder."
+        : "Não foi possível conectar à API de compartilhamento.");
+      connectionError.code = error.name === "AbortError" ? "SHARE_API_TIMEOUT" : "SHARE_API_NETWORK";
+      throw connectionError;
+    } finally {
+      clearTimeout(timeout);
+    }
+
+    let body;
+    try {
+      body = await response.json();
+    } catch {
+      throw new Error("A API de compartilhamento retornou uma resposta inválida.");
+    }
+    if (!response.ok) {
+      const error = new Error(typeof body.error === "string"
+        ? body.error
+        : "A API recusou a solicitação de compartilhamento.");
+      error.status = response.status;
+      throw error;
+    }
+    return body;
+  }
+
+  function buildSharePayload(selections, targetWantedId, notes) {
+    const cleanSelections = window.GLASelection.sanitize(selections);
+    const cleanNotes = window.GLASelection.sanitizeNotes(notes, cleanSelections);
+    const hasValidTarget = targetWantedId &&
+      window.GLA_WANTEDS.some(wanted => wanted.id === targetWantedId);
+    if (!hasValidTarget) {
+      return { version: 1, selections: cleanSelections, notes: cleanNotes, targetWantedId: null };
+    }
+
+    return {
+      version: 1,
+      selections: cleanSelections[targetWantedId]
+        ? { [targetWantedId]: cleanSelections[targetWantedId] }
+        : {},
+      notes: {
+        characters: cleanNotes.characters[targetWantedId]
+          ? { [targetWantedId]: cleanNotes.characters[targetWantedId] }
+          : {},
+        wanteds: cleanNotes.wanteds[targetWantedId]
+          ? { [targetWantedId]: cleanNotes.wanteds[targetWantedId] }
+          : {}
+      },
+      targetWantedId
+    };
+  }
+
+  async function readShareFromUrl() {
+    const id = new URL(location.href).searchParams.get("s");
+    if (id === null) return null;
+    if (!/^[A-Za-z0-9_-]{16}$/.test(id)) {
+      const error = new Error("O identificador do compartilhamento é inválido.");
+      error.status = 400;
+      throw error;
+    }
+    const result = await requestApi(`/api/shares/${id}`);
+    if (!result || result.version !== 1 || !result.selections || !result.notes) {
+      throw new Error("A configuração compartilhada está incompleta.");
+    }
+    const selections = window.GLASelection.sanitize(result.selections);
+    const targetWantedId = window.GLA_WANTEDS.some(wanted => wanted.id === result.targetWantedId)
+      ? result.targetWantedId
+      : null;
+    if (targetWantedId && Object.keys(selections).some(wantedId => wantedId !== targetWantedId)) {
+      throw new Error("O compartilhamento contém Wanteds incompatíveis com o alvo.");
+    }
+    return {
+      selections,
+      notes: window.GLASelection.sanitizeNotes(result.notes, selections),
+      targetWantedId
+    };
+  }
+
+  async function createUrl(selections, targetWantedId = null, notes = {}) {
     const url = new URL(location.href);
     url.search = "";
     url.hash = "";
-    url.searchParams.set("d", encodeData(selections));
-    if (targetWantedId && window.GLA_WANTEDS.some(wanted => wanted.id === targetWantedId)) {
-      url.searchParams.set("wanted", targetWantedId);
+    const payload = buildSharePayload(selections, targetWantedId, notes);
+    const result = await requestApi("/api/shares", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    if (!result || !/^[A-Za-z0-9_-]{16}$/.test(result.id || "")) {
+      throw new Error("A API não retornou um identificador de compartilhamento válido.");
     }
+    url.searchParams.set("s", result.id);
     return url.toString();
   }
 
-  function updateUrl(selections, targetWantedId = null) {
-    const url = createUrl(selections, targetWantedId);
-    if (url !== location.href) history.replaceState(history.state, "", url);
+  let urlUpdateRevision = 0;
+  async function updateUrl(selections, targetWantedId = null, notes = {}) {
+    const revision = ++urlUpdateRevision;
+    const url = await createUrl(selections, targetWantedId, notes);
+    if (revision === urlUpdateRevision && url !== location.href) {
+      history.replaceState(history.state, "", url);
+    }
     return url;
   }
 
-  async function copy(selections, targetWantedId = null) {
-    const url = createUrl(selections, targetWantedId);
+  async function copy(selections, targetWantedId = null, notes = {}) {
+    const url = await createUrl(selections, targetWantedId, notes);
     if (navigator.clipboard && window.isSecureContext) {
       await navigator.clipboard.writeText(url);
     } else {
@@ -307,15 +788,19 @@ window.GLASharing = (() => {
     return url;
   }
 
-  async function nativeShare(selections, targetWantedId = null) {
+  async function nativeShare(selections, targetWantedId = null, notes = {}) {
     if (!navigator.share) return false;
     await navigator.share({
       title: "GLA Wanted Team Builder",
       text: "Confira minhas equipes para os Wanteds.",
-      url: createUrl(selections, targetWantedId)
+      url: await createUrl(selections, targetWantedId, notes)
     });
     return true;
   }
 
-  return { encodeData, decodeData, readUrl, readTarget, createUrl, updateUrl, copy, nativeShare };
+  return {
+    encodeData, decodeData, readUrl, encodeNotesData, decodeNotesData, readNotesFromUrl,
+    readTarget, isApiConfigured, readShareFromUrl, buildSharePayload,
+    createUrl, updateUrl, copy, nativeShare
+  };
 })();

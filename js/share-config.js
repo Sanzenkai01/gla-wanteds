@@ -1,0 +1,1 @@
+window.GLA_SHARE_API_URL = "https://gla-wanteds-share-api.linikerquadrado.workers.dev";
