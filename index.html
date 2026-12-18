@@ -55,7 +55,22 @@
             <button class="filter-button" type="button" data-filter="selected">Selecionados</button>
             <button class="filter-button" type="button" data-filter="empty">Sem seleção</button>
           </div>
+          <button class="filter-button usage-limit-toggle" id="usageLimitToggle" type="button"
+            aria-pressed="false" title="Ocultar dos outros Wanteds personagens já selecionados.">
+            Uso único: desativado
+          </button>
         </div>
+
+        <section class="used-characters-panel hidden" id="usedCharactersPanel" aria-labelledby="usedCharactersHeading">
+          <div class="used-characters-heading">
+            <div>
+              <p class="eyebrow">Controle semanal</p>
+              <h2 id="usedCharactersHeading">Já utilizados esta semana</h2>
+            </div>
+            <span class="used-characters-reset">Reinicia toda quinta, às 23:59 (Brasília)</span>
+          </div>
+          <ul class="used-character-list" id="usedCharacterList"></ul>
+        </section>
 
         <div class="wanted-grid" id="wantedGrid"></div>
       </section>
@@ -105,6 +120,25 @@
       </section>
     </main>
   </div>
+
+  <dialog class="note-dialog" id="characterNoteDialog" aria-labelledby="characterNoteHeading">
+    <form id="characterNoteForm">
+      <div class="note-dialog-heading">
+        <p class="eyebrow">Nota deste Wanted</p>
+        <h2 id="characterNoteHeading"></h2>
+        <p>Esta nota fica salva apenas neste Wanted.</p>
+      </div>
+      <label for="characterNoteText">Sua nota <span>até 500 caracteres</span></label>
+      <textarea id="characterNoteText" maxlength="500" rows="5"
+        placeholder="Ex.: usar como suporte nesta equipe..."></textarea>
+      <div class="note-dialog-actions">
+        <button class="filter-button note-delete-button hidden" id="deleteCharacterNote" type="button">Excluir nota</button>
+        <span class="note-dialog-spacer"></span>
+        <button class="filter-button" id="cancelCharacterNote" type="button">Cancelar</button>
+        <button class="primary-button" type="submit">Salvar nota</button>
+      </div>
+    </form>
+  </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 

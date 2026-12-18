@@ -23,8 +23,8 @@ Depois, acesse `http://localhost:8000`.
 
 - `js/characters.js`: dados independentes dos personagens e caminhos locais das imagens.
 - `js/wanteds.js`: os 54 Wanteds e suas imagens correspondentes.
-- `js/selection.js`: seleção independente e persistência em `localStorage`.
-- `js/sharing.js`: codificação e recuperação das seleções por URL.
+- `js/selection.js`: seleções independentes, notas por personagem e Wanted, modo opcional de uso único e lista de personagens usados que reinicia quinta às 23:59 (Brasília).
+- `js/sharing.js`: links compactos por índices, atualização automática da URL e leitura retrocompatível dos links antigos.
 - `js/app.js`: interface e interações.
 
 As imagens dos personagens são hospedadas localmente em `assets/characters/` e foram obtidas da Wiki oficial do GLA.
