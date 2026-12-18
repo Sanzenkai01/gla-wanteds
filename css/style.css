@@ -117,7 +117,7 @@ button { cursor: pointer; }
 .mini-avatar { width: 27px; height: 27px; border-radius: 50%; border: 2px solid #111827; margin-left: -7px; object-fit: cover; background: #253149; }
 
 .hidden { display: none !important; }
-.builder-view { padding: 24px 0 48px; animation: viewIn .28s ease both; }
+.builder-view { padding: 24px 0 48px; animation: viewIn .28s ease both; overflow-anchor: none; }
 @keyframes viewIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 .back-button { height: 40px; padding: 0 12px; margin-bottom: 18px; }
 .back-button span { color: var(--blue); margin-right: 5px; }
@@ -204,20 +204,6 @@ button { cursor: pointer; }
   flex-wrap: wrap;
   gap: 12px;
   padding: 2px 2px 3px;
-}
-.selected-empty {
-  min-height: 112px;
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px dashed rgba(234,184,88,.3);
-  border-radius: 12px;
-  color: #bac5d4;
-  font-size: 14px;
-  padding: 18px 20px;
-  background: linear-gradient(100deg, rgba(234,184,88,.045), rgba(9,13,24,.3));
-  text-align: center;
 }
 .selected-character-chip {
   position: relative;
@@ -369,7 +355,19 @@ button { cursor: pointer; }
 .selector-content { border-top: 1px solid var(--line); padding: 0 18px 18px; animation: viewIn .22s ease both; }
 .character-toolbar { justify-content: flex-start; min-height: 76px; }
 .tier-filter { height: 44px; border: 1px solid var(--line); border-radius: 10px; background: #111827; color: var(--text); padding: 0 38px 0 12px; }
-.character-grid { display: grid; grid-template-columns: repeat(8, minmax(0,1fr)); gap: 12px; }
+.character-grid { position: relative; display: grid; grid-template-columns: repeat(8, minmax(0,1fr)); gap: 12px; }
+.character-placeholder { height: 178px; }
+.character-empty-overlay {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  color: var(--muted);
+  text-align: center;
+  pointer-events: none;
+}
 .character-card {
   --tier-color: #a6b0c2;
   --tier-surface: rgba(166,176,194,.06);
@@ -463,6 +461,7 @@ button { cursor: pointer; }
   .character-toolbar { flex-direction: row; }
   .tier-filter { min-width: 130px; }
   .character-grid { grid-template-columns: repeat(3, minmax(0,1fr)); gap: 8px; }
+  .character-placeholder { height: 155px; }
   .character-card { height: 155px; }
   .character-card img { height: 115px; }
 }

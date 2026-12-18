@@ -83,18 +83,26 @@
     updateProgress();
   }
 
-  function renderCharacters() {
+  function renderCharacters(preserveViewport = false) {
     if (!activeWantedId) return;
     const wanted = wantedById(activeWantedId);
     const search = characterSearch.value.trim().toLowerCase();
     const tier = tierFilter.value;
     const selected = new Set(selections[wanted.id] || []);
+    const characterGrid = document.querySelector("#characterGrid");
+    const gridRectBefore = preserveViewport ? characterGrid.getBoundingClientRect() : null;
+    const gridWasInViewport = gridRectBefore &&
+      gridRectBefore.top < window.innerHeight &&
+      gridRectBefore.bottom > 0;
     const matches = characters.filter(character => {
       if (tier !== "all" && character.tier !== tier) return false;
       return character.name.toLowerCase().includes(search);
     });
     const visible = matches.filter(character => !selected.has(character.id))
       .sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
+    const selectedMatchCount = matches.length - visible.length;
+    const reservedSlots = Array.from({ length: selectedMatchCount }, () =>
+      `<span class="character-placeholder" aria-hidden="true"></span>`).join("");
 
     document.querySelector("#selectorCount").textContent =
       `${visible.length} ${visible.length === 1 ? "disponível" : "disponíveis"}`;
@@ -107,25 +115,34 @@
           <img src="./${escapeHtml(character.image)}" alt="${escapeHtml(character.name)}" loading="lazy">
           <span class="character-name">${escapeHtml(character.name)}</span>
         </button>`;
-    }).join("");
+    }).join("") + reservedSlots;
     if (!visible.length) {
       const message = matches.length
         ? "Todos os personagens encontrados já estão na equipe."
         : "Nenhum personagem encontrado com esses filtros.";
-      characterGrid.innerHTML = `<p class="character-empty">${message}</p>`;
+      characterGrid.innerHTML = matches.length
+        ? `<p class="character-empty-overlay">${message}</p>${reservedSlots}`
+        : `<p class="character-empty">${message}</p>`;
     }
     renderSelectedCharacters(wanted);
+    if (preserveViewport && gridWasInViewport) {
+      const shift = characterGrid.getBoundingClientRect().top - gridRectBefore.top;
+      if (Math.abs(shift) > 1) window.scrollBy({ top: shift, behavior: "instant" });
+    }
   }
 
   function renderSelectedCharacters(wanted) {
     const selectedIds = selections[wanted.id] || [];
     const count = document.querySelector("#selectedPanelCount");
     const list = document.querySelector("#selectedCharacterList");
+    const panel = document.querySelector("#selectedPanel");
     count.textContent = String(selectedIds.length);
     if (!selectedIds.length) {
-      list.innerHTML = `<div class="selected-empty">Nenhum personagem selecionado ainda.</div>`;
+      panel.classList.add("hidden");
+      list.innerHTML = "";
       return;
     }
+    panel.classList.remove("hidden");
     list.innerHTML = selectedIds.map(characterId => {
       const character = characterById(characterId);
       if (!character) return "";
@@ -180,7 +197,7 @@
     const wanted = wantedById(activeWantedId);
     selections = window.GLASelection.toggle(selections, wanted.id, characterId);
     window.GLASelection.save(selections);
-    renderCharacters();
+    renderCharacters(true);
   }
 
   function toggleCharacterUsed(characterId) {
@@ -258,7 +275,7 @@
     selections = {};
     window.GLASelection.clear();
     renderWanteds();
-    if (activeWantedId) renderCharacters();
+    if (activeWantedId) renderCharacters(true);
     showToast("Todas as seleções foram removidas.");
   });
 
