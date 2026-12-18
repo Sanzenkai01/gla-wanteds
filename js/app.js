@@ -1,4 +1,20 @@
 (() => {
+  const THEME_STORAGE_KEY = "gla-theme-v1";
+  const themeToggleButton = document.querySelector("#themeToggleButton");
+  const themeToggleIcon = themeToggleButton.querySelector(".theme-toggle-icon");
+  const themeToggleLabel = themeToggleButton.querySelector(".button-label");
+  const themeColorMeta = document.querySelector('meta[name="theme-color"]');
+  document.documentElement.dataset.theme = localStorage.getItem(THEME_STORAGE_KEY) === "light" ? "light" : "dark";
+
+  function renderThemeToggle() {
+    const isDark = document.documentElement.dataset.theme === "dark";
+    themeToggleButton.setAttribute("aria-pressed", String(isDark));
+    themeToggleButton.title = isDark ? "Ativar tema claro" : "Ativar tema escuro";
+    themeToggleIcon.textContent = isDark ? "☼" : "☾";
+    themeToggleLabel.textContent = isDark ? "Tema claro" : "Tema escuro";
+    themeColorMeta.setAttribute("content", isDark ? "#0b3549" : "#74c6e4");
+  }
+
   const wanteds = window.GLA_WANTEDS;
   const characters = window.GLA_CHARACTERS;
   const linkedSelections = window.GLASharing.readUrl();
@@ -375,6 +391,12 @@
       ? "Uso único ativado. Personagens escolhidos ficam ocultos nos outros Wanteds; escolhas existentes foram mantidas."
       : "Uso único desativado. Os personagens voltam a ficar disponíveis em todos os Wanteds.");
   });
+  themeToggleButton.addEventListener("click", () => {
+    const nextTheme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    document.documentElement.dataset.theme = nextTheme;
+    localStorage.setItem(THEME_STORAGE_KEY, nextTheme);
+    renderThemeToggle();
+  });
   characterGrid.addEventListener("click", event => {
     const card = event.target.closest("[data-character-id]");
     if (card) toggleCharacter(card.dataset.characterId);
@@ -461,6 +483,7 @@
     }
   }, true);
 
+  renderThemeToggle();
   renderUsageLimitToggle();
   renderWanteds();
   renderUsedCharacters();

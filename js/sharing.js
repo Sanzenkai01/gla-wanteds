@@ -12,8 +12,16 @@ window.GLASharing = (() => {
     return Math.max(width, 1);
   }
 
-  function encodeData(selections) {
-    const clean = window.GLASelection.sanitize(selections);
+  function encodeBits(bits, prefix) {
+    let encoded = prefix;
+    for (let index = 0; index < bits.length; index += 6) {
+      const chunk = bits.slice(index, index + 6).padEnd(6, "0");
+      encoded += BASE64_URL_ALPHABET[parseInt(chunk, 2)];
+    }
+    return encoded;
+  }
+
+  function encodeCompactData(clean) {
     const wantedIndexes = new Map(window.GLA_WANTEDS.map((wanted, index) => [wanted.id, index]));
     const characterIndexes = new Map(window.GLA_CHARACTERS.map((character, index) => [character.id, index]));
     const wantedBits = getBitWidth(window.GLA_WANTEDS.length);
@@ -37,12 +45,69 @@ window.GLASharing = (() => {
     });
     appendBits(endMarker, wantedBits);
 
-    let encoded = COMPACT_PREFIX;
-    for (let index = 0; index < bits.length; index += 6) {
-      const chunk = bits.slice(index, index + 6).padEnd(6, "0");
-      encoded += BASE64_URL_ALPHABET[parseInt(chunk, 2)];
+    return encodeBits(bits, COMPACT_PREFIX);
+  }
+
+  function encodeGroupedData(clean) {
+    const characterIndexes = new Map(window.GLA_CHARACTERS.map((character, index) => [character.id, index]));
+    const characterBits = getBitWidth(window.GLA_CHARACTERS.length);
+    let bits = "";
+    const appendBits = (value, width) => {
+      for (let bit = width - 1; bit >= 0; bit -= 1) {
+        bits += (value >> bit) & 1;
+      }
+    };
+
+    window.GLA_WANTEDS.forEach(wanted => {
+      const characterIds = clean[wanted.id] || [];
+      const count = characterIds.length;
+      if (count <= 3) {
+        bits += "1".repeat(count) + "0";
+      } else {
+        bits += "1111";
+        appendBits(count, 7);
+      }
+      characterIds.forEach(characterId => {
+        const characterIndex = characterIndexes.get(characterId);
+        if (characterIndex !== undefined) appendBits(characterIndex, characterBits);
+      });
+    });
+
+    return encodeBits(bits, "r");
+  }
+
+  function encodeSingleData(clean) {
+    const characterIndexes = new Map(window.GLA_CHARACTERS.map((character, index) => [character.id, index]));
+    const characterBits = getBitWidth(window.GLA_CHARACTERS.length);
+    let bits = "";
+    const selectedCharacters = [];
+
+    for (const wanted of window.GLA_WANTEDS) {
+      const characterIds = clean[wanted.id] || [];
+      if (characterIds.length > 1) return null;
+      bits += characterIds.length ? "1" : "0";
+      if (characterIds.length) selectedCharacters.push(characterIds[0]);
     }
-    return encoded;
+
+    selectedCharacters.forEach(characterId => {
+      const characterIndex = characterIndexes.get(characterId);
+      if (characterIndex !== undefined) {
+        for (let bit = characterBits - 1; bit >= 0; bit -= 1) {
+          bits += (characterIndex >> bit) & 1;
+        }
+      }
+    });
+
+    return encodeBits(bits, "s");
+  }
+
+  function encodeData(selections) {
+    const clean = window.GLASelection.sanitize(selections);
+    const candidates = [encodeCompactData(clean), encodeGroupedData(clean), encodeSingleData(clean)]
+      .filter(Boolean);
+    return candidates.reduce((shortest, candidate) =>
+      candidate.length < shortest.length ? candidate : shortest
+    );
   }
 
   function decodeCompactData(encoded) {
@@ -88,8 +153,103 @@ window.GLASharing = (() => {
     return window.GLASelection.sanitize(selections);
   }
 
+  function decodeGroupedData(encoded) {
+    if (!encoded.startsWith("r")) throw new Error("Unsupported grouped link format.");
+    const payload = encoded.slice(1);
+    if (!payload || !/^[A-Za-z0-9_-]+$/.test(payload)) throw new Error("Invalid grouped link data.");
+
+    const characterBits = getBitWidth(window.GLA_CHARACTERS.length);
+    const bits = [...payload].map(character => {
+      const value = BASE64_URL_ALPHABET.indexOf(character);
+      if (value < 0) throw new Error("Invalid grouped link data.");
+      return value.toString(2).padStart(6, "0");
+    }).join("");
+    const selections = {};
+    let offset = 0;
+
+    const readBits = width => {
+      if (offset + width > bits.length) throw new Error("Invalid grouped link data.");
+      const value = parseInt(bits.slice(offset, offset + width), 2);
+      offset += width;
+      return value;
+    };
+
+    window.GLA_WANTEDS.forEach(wanted => {
+      let count = 0;
+      while (offset < bits.length && bits[offset] === "1" && count < 4) {
+        count += 1;
+        offset += 1;
+      }
+      if (offset >= bits.length) throw new Error("Invalid grouped link data.");
+      if (count < 4) {
+        if (bits[offset] !== "0") throw new Error("Invalid grouped link data.");
+        offset += 1;
+      } else {
+        count = readBits(7);
+        if (count < 4 || count > window.GLA_CHARACTERS.length) {
+          throw new Error("Invalid grouped link count.");
+        }
+      }
+
+      if (!count) return;
+      const characterIds = [];
+      for (let index = 0; index < count; index += 1) {
+        const characterIndex = readBits(characterBits);
+        if (characterIndex >= window.GLA_CHARACTERS.length) {
+          throw new Error("Invalid grouped link character.");
+        }
+        characterIds.push(window.GLA_CHARACTERS[characterIndex].id);
+      }
+      selections[wanted.id] = characterIds;
+    });
+
+    const padding = bits.slice(offset);
+    if (padding.length > 5 || /1/.test(padding)) throw new Error("Invalid grouped link padding.");
+    return window.GLASelection.sanitize(selections);
+  }
+
+  function decodeSingleData(encoded) {
+    if (!encoded.startsWith("s")) throw new Error("Unsupported single-pick link format.");
+    const payload = encoded.slice(1);
+    if (!payload || !/^[A-Za-z0-9_-]+$/.test(payload)) throw new Error("Invalid single-pick link data.");
+
+    const bits = [...payload].map(character => {
+      const value = BASE64_URL_ALPHABET.indexOf(character);
+      if (value < 0) throw new Error("Invalid single-pick link data.");
+      return value.toString(2).padStart(6, "0");
+    }).join("");
+    const wantedCount = window.GLA_WANTEDS.length;
+    if (bits.length < wantedCount) throw new Error("Invalid single-pick link data.");
+
+    const characterBits = getBitWidth(window.GLA_CHARACTERS.length);
+    const selectedWantedIndexes = [];
+    for (let index = 0; index < wantedCount; index += 1) {
+      if (bits[index] === "1") selectedWantedIndexes.push(index);
+    }
+    const expectedLength = wantedCount + selectedWantedIndexes.length * characterBits;
+    if (bits.length < expectedLength) throw new Error("Invalid single-pick link data.");
+    const padding = bits.slice(expectedLength);
+    if (padding.length > 5 || /1/.test(padding)) throw new Error("Invalid single-pick link padding.");
+
+    const selections = {};
+    let offset = wantedCount;
+    selectedWantedIndexes.forEach(wantedIndex => {
+      const characterIndex = parseInt(bits.slice(offset, offset + characterBits), 2);
+      offset += characterBits;
+      if (characterIndex >= window.GLA_CHARACTERS.length) {
+        throw new Error("Invalid single-pick link character.");
+      }
+      selections[window.GLA_WANTEDS[wantedIndex].id] = [
+        window.GLA_CHARACTERS[characterIndex].id
+      ];
+    });
+    return window.GLASelection.sanitize(selections);
+  }
+
   function decodeData(encoded) {
     if (encoded.startsWith(COMPACT_PREFIX)) return decodeCompactData(encoded);
+    if (encoded.startsWith("r")) return decodeGroupedData(encoded);
+    if (encoded.startsWith("s")) return decodeSingleData(encoded);
     const normalized = encoded.replace(/-/g, "+").replace(/_/g, "/");
     const binary = atob(normalized);
     const bytes = Uint8Array.from(binary, char => char.charCodeAt(0));
