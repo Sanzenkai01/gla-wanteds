@@ -19,7 +19,13 @@ function createHarness({ apiUrl = "https://api.example.test", fetchImpl } = {}) 
     GLA_WANTEDS: wantedIds.map(id => ({ id })),
     GLA_CHARACTERS: characterIds.map(id => ({ id }))
   };
-  vm.runInNewContext(selectionSource, { window, Date });
+  const storage = new Map();
+  const localStorage = {
+    getItem: key => storage.has(key) ? storage.get(key) : null,
+    setItem: (key, value) => storage.set(key, String(value)),
+    removeItem: key => storage.delete(key)
+  };
+  vm.runInNewContext(selectionSource, { window, Date, localStorage });
   const location = { href: "https://site.example/?wanted=alvida#builder" };
   const historyCalls = [];
   const context = {
@@ -56,7 +62,7 @@ function createHarness({ apiUrl = "https://api.example.test", fetchImpl } = {}) 
     console
   };
   vm.runInNewContext(sharingSource, context);
-  return { sharing: window.GLASharing, location, historyCalls, window };
+  return { sharing: window.GLASharing, location, historyCalls, window, storage };
 }
 
 function makePayload(noteCount) {
@@ -108,6 +114,7 @@ test("reads remote shares and retains the single-Wanted target and its notes", a
       characters: { alvida: { kuma: "Nota 🌊\nsegunda linha" } },
       wanteds: { alvida: "Nota do Wanted" }
     },
+    featured: { alvida: "kuma" },
     targetWantedId: "alvida"
   };
   const harness = createHarness({
@@ -120,8 +127,44 @@ test("reads remote shares and retains the single-Wanted target and its notes", a
   assert.deepEqual(JSON.parse(JSON.stringify(restored)), {
     selections: payload.selections,
     notes: payload.notes,
+    featured: payload.featured,
     targetWantedId: payload.targetWantedId
   });
+});
+
+test("persists one best pick per Wanted and removes stars from characters outside the pool", () => {
+  const harness = createHarness();
+  const { GLASelection } = harness.window;
+  const selections = { alvida: ["kuma", "hancock"], arlong: ["law"] };
+  const initial = GLASelection.saveFeatured({ alvida: "kuma", arlong: "law" }, selections);
+  const changed = GLASelection.toggleFeatured(initial, "alvida", "hancock");
+  assert.deepEqual(JSON.parse(JSON.stringify(changed)), { alvida: "hancock", arlong: "law" });
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(GLASelection.toggleFeatured(changed, "alvida", "hancock"))),
+    { arlong: "law" }
+  );
+
+  const saved = GLASelection.saveFeatured(changed, { alvida: ["hancock"], arlong: [] });
+  assert.deepEqual(JSON.parse(JSON.stringify(saved)), { alvida: "hancock" });
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(GLASelection.loadFeatured({ alvida: ["hancock"] }))),
+    { alvida: "hancock" }
+  );
+  assert.equal(harness.storage.has(GLASelection.FEATURED_CHARACTERS_STORAGE_KEY), true);
+});
+
+test("includes best picks in full shares and limits targeted shares to their Wanted", () => {
+  const harness = createHarness();
+  const selections = { alvida: ["kuma"], arlong: ["law"] };
+  const featured = { alvida: "kuma", arlong: "law", buggy: "kuma" };
+  const complete = harness.sharing.buildSharePayload(selections, null, {}, featured);
+  assert.deepEqual(JSON.parse(JSON.stringify(complete.featured)), {
+    alvida: "kuma",
+    arlong: "law"
+  });
+
+  const targeted = harness.sharing.buildSharePayload(selections, "alvida", {}, featured);
+  assert.deepEqual(JSON.parse(JSON.stringify(targeted.featured)), { alvida: "kuma" });
 });
 
 test("legacy d/n links remain readable", async () => {

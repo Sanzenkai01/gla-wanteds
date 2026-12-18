@@ -64,6 +64,19 @@ function validateNotes(notes, selections) {
   return clean;
 }
 
+function validateFeatured(featured, selections) {
+  if (!isRecord(featured)) throw new Error("featured must map Wanteds to selected character IDs.");
+  const clean = {};
+  for (const [wantedId, characterId] of Object.entries(featured)) {
+    if (!WANTED_IDS.has(wantedId) || !CHARACTER_IDS.has(characterId) ||
+        !(selections[wantedId] || []).includes(characterId)) {
+      throw new Error("The best pick must be a selected character for its Wanted.");
+    }
+    clean[wantedId] = characterId;
+  }
+  return clean;
+}
+
 export function validateSharePayload(value) {
   if (!isRecord(value) || value.version !== 1 || !isRecord(value.selections)) {
     throw new Error("Expected a version 1 share payload with selections.");
@@ -87,6 +100,7 @@ export function validateSharePayload(value) {
   }
 
   const notes = validateNotes(value.notes, selections);
+  const featured = value.featured === undefined ? {} : validateFeatured(value.featured, selections);
   const targetWantedId = value.targetWantedId === null ? null : value.targetWantedId;
   if (targetWantedId !== null && !WANTED_IDS.has(targetWantedId)) {
     throw new Error("Invalid target Wanted.");
@@ -94,11 +108,12 @@ export function validateSharePayload(value) {
   if (targetWantedId !== null &&
       (Object.keys(selections).some(wantedId => wantedId !== targetWantedId) ||
        Object.keys(notes.characters).some(wantedId => wantedId !== targetWantedId) ||
-       Object.keys(notes.wanteds).some(wantedId => wantedId !== targetWantedId))) {
+       Object.keys(notes.wanteds).some(wantedId => wantedId !== targetWantedId) ||
+       Object.keys(featured).some(wantedId => wantedId !== targetWantedId))) {
     throw new Error("A targeted share may only contain data for its target Wanted.");
   }
 
-  return { version: 1, selections, notes, targetWantedId };
+  return { version: 1, selections, notes, featured, targetWantedId };
 }
 
 function responseJson(value, status = 200, headers = {}) {

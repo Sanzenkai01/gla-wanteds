@@ -691,13 +691,14 @@ window.GLASharing = (() => {
     return body;
   }
 
-  function buildSharePayload(selections, targetWantedId, notes) {
+  function buildSharePayload(selections, targetWantedId, notes, featured = {}) {
     const cleanSelections = window.GLASelection.sanitize(selections);
     const cleanNotes = window.GLASelection.sanitizeNotes(notes, cleanSelections);
+    const cleanFeatured = window.GLASelection.sanitizeFeatured(featured, cleanSelections);
     const hasValidTarget = targetWantedId &&
       window.GLA_WANTEDS.some(wanted => wanted.id === targetWantedId);
     if (!hasValidTarget) {
-      return { version: 1, selections: cleanSelections, notes: cleanNotes, targetWantedId: null };
+      return { version: 1, selections: cleanSelections, notes: cleanNotes, featured: cleanFeatured, targetWantedId: null };
     }
 
     return {
@@ -713,6 +714,9 @@ window.GLASharing = (() => {
           ? { [targetWantedId]: cleanNotes.wanteds[targetWantedId] }
           : {}
       },
+      featured: cleanFeatured[targetWantedId]
+        ? { [targetWantedId]: cleanFeatured[targetWantedId] }
+        : {},
       targetWantedId
     };
   }
@@ -739,15 +743,16 @@ window.GLASharing = (() => {
     return {
       selections,
       notes: window.GLASelection.sanitizeNotes(result.notes, selections),
+      featured: window.GLASelection.sanitizeFeatured(result.featured || {}, selections),
       targetWantedId
     };
   }
 
-  async function createUrl(selections, targetWantedId = null, notes = {}) {
+  async function createUrl(selections, targetWantedId = null, notes = {}, featured = {}) {
     const url = new URL(location.href);
     url.search = "";
     url.hash = "";
-    const payload = buildSharePayload(selections, targetWantedId, notes);
+    const payload = buildSharePayload(selections, targetWantedId, notes, featured);
     const result = await requestApi("/api/shares", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -761,17 +766,17 @@ window.GLASharing = (() => {
   }
 
   let urlUpdateRevision = 0;
-  async function updateUrl(selections, targetWantedId = null, notes = {}) {
+  async function updateUrl(selections, targetWantedId = null, notes = {}, featured = {}) {
     const revision = ++urlUpdateRevision;
-    const url = await createUrl(selections, targetWantedId, notes);
+    const url = await createUrl(selections, targetWantedId, notes, featured);
     if (revision === urlUpdateRevision && url !== location.href) {
       history.replaceState(history.state, "", url);
     }
     return url;
   }
 
-  async function copy(selections, targetWantedId = null, notes = {}) {
-    const url = await createUrl(selections, targetWantedId, notes);
+  async function copy(selections, targetWantedId = null, notes = {}, featured = {}) {
+    const url = await createUrl(selections, targetWantedId, notes, featured);
     if (navigator.clipboard && window.isSecureContext) {
       await navigator.clipboard.writeText(url);
     } else {
@@ -788,12 +793,12 @@ window.GLASharing = (() => {
     return url;
   }
 
-  async function nativeShare(selections, targetWantedId = null, notes = {}) {
+  async function nativeShare(selections, targetWantedId = null, notes = {}, featured = {}) {
     if (!navigator.share) return false;
     await navigator.share({
-      title: "GLA Wanted Team Builder",
-      text: "Confira minhas equipes para os Wanteds.",
-      url: await createUrl(selections, targetWantedId, notes)
+      title: "GLA | Picks para Wanteds",
+      text: "Confira meus picks e notas para os Wanteds.",
+      url: await createUrl(selections, targetWantedId, notes, featured)
     });
     return true;
   }

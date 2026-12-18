@@ -99,6 +99,7 @@ function makePayload(noteCount, textForNote = index => `Character note ${index}`
       characters: characterCount ? { alvida: characterNotes } : {},
       wanteds: wantedNotes
     },
+    featured: {},
     targetWantedId: null
   };
 }
@@ -153,6 +154,7 @@ test("stores selections for every Wanted without requiring notes", async () => {
     version: 1,
     selections: Object.fromEntries(wantedIds.map(wantedId => [wantedId, ["kuma"]])),
     notes: { characters: {}, wanteds: {} },
+    featured: {},
     targetWantedId: null
   };
   const response = await postShare(env, payload);
@@ -172,6 +174,7 @@ test("accepts notes for every character and a note-only targeted Wanted", async 
       },
       wanteds: {}
     },
+    featured: {},
     targetWantedId: null
   };
   const allCharactersCreated = await postShare(env, allCharacterNotes);
@@ -181,6 +184,7 @@ test("accepts notes for every character and a note-only targeted Wanted", async 
     version: 1,
     selections: {},
     notes: { characters: {}, wanteds: { alvida: "Wanted-only note" } },
+    featured: {},
     targetWantedId: "alvida"
   };
   const targetedCreated = await postShare(env, targetedWantedNote);
@@ -194,6 +198,7 @@ test("enforces single-Wanted payloads and keeps each share independent", async (
   const payload = makePayload(3);
   payload.targetWantedId = "alvida";
   payload.notes.wanteds = {};
+  payload.featured = { alvida: characterIds[0] };
   const response = await postShare(env, payload);
   assert.equal(response.status, 201);
   const { id } = await response.json();
@@ -221,11 +226,25 @@ test("rejects malformed or unknown selections, notes, identifiers, and origins",
   unselectedNote.notes.characters.alvida.notselected = "invalid";
   assert.equal((await postShare(env, unselectedNote)).status, 400);
 
+  const unselectedFeatured = makePayload(1);
+  unselectedFeatured.featured = { alvida: characterIds[1] };
+  assert.equal((await postShare(env, unselectedFeatured)).status, 400);
+
   const oversizedNote = makePayload(1, () => "x".repeat(501));
   assert.equal((await postShare(env, oversizedNote)).status, 400);
   assert.equal((await postShare(env, makePayload(0), "https://attacker.example")).status, 403);
   assert.equal((await getShare(env, "not-a-valid-id")).status, 405);
   assert.equal((await getShare(env, "A".repeat(16))).status, 404);
+});
+
+test("accepts shares created before featured picks were added", async () => {
+  const { env } = createEnvironment();
+  const previousPayload = makePayload(0);
+  delete previousPayload.featured;
+  const response = await postShare(env, previousPayload);
+  assert.equal(response.status, 201);
+  const { id } = await response.json();
+  assert.deepEqual((await (await getShare(env, id)).json()).featured, {});
 });
 
 test("serializes ID collisions without overwriting existing KV content", async () => {

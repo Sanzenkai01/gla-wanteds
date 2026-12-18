@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0b3549">
-  <title>GLA Wanted Team Builder</title>
+  <title>GLA | Picks para Wanteds</title>
   <link rel="icon" type="image/png" href="./assets/favicon.png">
   <link rel="stylesheet" href="./css/style.css">
 </head>
@@ -12,15 +12,15 @@
   <div class="app-shell">
     <header class="topbar">
       <button class="brand" id="brandButton" type="button" aria-label="Voltar para Wanteds">
-        <span class="brand-mark">☠</span>
+        <span class="brand-mark"><img src="./assets/favicon.png" alt=""></span>
         <span>
           <strong>GLA</strong>
-          <small>Wanted Team Builder</small>
+          <small>Picks para Wanteds</small>
         </span>
       </button>
       <div class="header-actions">
-        <button class="icon-button" id="clearButton" type="button" title="Limpar seleções">
-          <span aria-hidden="true">↻</span><span class="button-label">Limpar</span>
+        <button class="icon-button" id="clearButton" type="button" title="Limpar todas as seleções">
+          <span aria-hidden="true">↻</span><span class="button-label">Limpar Tudo</span>
         </button>
         <button class="icon-button" id="nativeShareButton" type="button" title="Compartilhar">
           <span aria-hidden="true">↗</span><span class="button-label">Compartilhar</span>
@@ -39,13 +39,13 @@
       <section class="wanted-view" id="wantedView">
         <div class="hero">
           <div>
-            <p class="eyebrow">Plan your crew</p>
-            <h1>Wanted <span>Targets</span></h1>
-            <p class="hero-copy">Monte manualmente suas equipes para cada desafio.</p>
+            <p class="eyebrow">Lutas 1v1 no Grand Line Adventures</p>
+            <h1>Picks para <span>Wanteds</span></h1>
+            <p class="hero-copy">Organize sua pool de personagens disponíveis para cada luta contra um Wanted.</p>
           </div>
           <div class="progress-card" aria-live="polite">
             <strong id="progressValue">0/54</strong>
-            <span>Wanteds configurados</span>
+            <span>Wanteds com picks</span>
             <div class="progress-track"><i id="progressBar"></i></div>
           </div>
         </div>
@@ -83,26 +83,24 @@
       <section class="builder-view hidden" id="builderView">
         <button class="back-button" id="backButton" type="button"><span>←</span> Todos os Wanteds</button>
         <div class="builder-hero" id="builderHero"></div>
-        <section class="selected-panel hidden" id="selectedPanel" aria-labelledby="selectedHeading">
-          <div class="selected-panel-header">
-            <div class="selected-panel-title">
-              <span class="eyebrow">Suas escolhas para este wanted</span>
-              <h3 id="selectedHeading">Equipe selecionada</h3>
-            </div>
-            <span class="selected-panel-count"><strong id="selectedPanelCount">0</strong><span>na equipe</span></span>
+        <section class="selected-panel hidden" id="selectedPanel" aria-label="Personagens na pool deste Wanted">
+          <div class="selected-panel-actions">
+            <button class="clear-pool-button" id="clearPoolButton" type="button" title="Remover todos os personagens desta pool">
+              <span aria-hidden="true">↻</span> Limpar Pool
+            </button>
           </div>
           <div class="selected-character-list" id="selectedCharacterList"></div>
         </section>
         <details class="character-selector" id="characterSelector" open>
           <summary class="selector-heading">
             <span class="selector-heading-copy">
-              <span class="eyebrow">Montar equipe</span>
-              <strong>Escolher personagens</strong>
-              <small>Escolha personagens disponíveis para adicionar à equipe.</small>
+              <span class="eyebrow">Sua pool para esta luta</span>
+              <strong>Selecionar personagens</strong>
+              <small>Marque quem você tem disponível para enfrentar este Wanted.</small>
             </span>
             <span class="selector-heading-action">
               <span id="selectorCount">105 personagens</span>
-              <span class="selector-chevron" aria-hidden="true">⌄</span>
+              <span class="selector-chevron" aria-hidden="true"></span>
             </span>
           </summary>
           <div class="selector-content">
@@ -113,10 +111,10 @@
               </label>
               <select id="tierFilter" class="tier-filter" aria-label="Filtrar por tier">
                 <option value="all">Todos os tiers</option>
-                <option value="diamond">Diamond</option>
-                <option value="gold">Gold</option>
-                <option value="silver">Silver</option>
-                <option value="bronze">Bronze</option>
+                <option value="diamond">★ Diamond</option>
+                <option value="gold">★ Gold</option>
+                <option value="silver">★ Silver</option>
+                <option value="bronze">★ Bronze</option>
               </select>
             </div>
             <div class="character-grid" id="characterGrid"></div>
@@ -135,7 +133,7 @@
       </div>
       <label for="characterNoteText">Sua nota <span>até 500 caracteres</span></label>
       <textarea id="characterNoteText" maxlength="500" rows="5"
-        placeholder="Ex.: usar como suporte nesta equipe..."></textarea>
+        placeholder="Ex.: usar este personagem neste duelo..."></textarea>
       <div class="note-dialog-actions">
         <button class="filter-button note-delete-button hidden" id="deleteCharacterNote" type="button">Excluir nota</button>
         <span class="note-dialog-spacer"></span>

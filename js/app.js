@@ -72,11 +72,27 @@
   }
   notes = window.GLASelection.saveNotes(notes, selections);
 
+  let featured = window.GLASelection.loadFeatured(selections);
+  if (remoteSharedConfig) {
+    if (sharedWantedId) {
+      const mergedFeatured = { ...featured };
+      delete mergedFeatured[sharedWantedId];
+      if (remoteSharedConfig.featured[sharedWantedId]) {
+        mergedFeatured[sharedWantedId] = remoteSharedConfig.featured[sharedWantedId];
+      }
+      featured = mergedFeatured;
+    } else {
+      featured = remoteSharedConfig.featured;
+    }
+  }
+  featured = window.GLASelection.saveFeatured(featured, selections);
+
   const wantedGrid = document.querySelector("#wantedGrid");
   const usedCharactersPanel = document.querySelector("#usedCharactersPanel");
   const usedCharacterList = document.querySelector("#usedCharacterList");
   const characterGrid = document.querySelector("#characterGrid");
   const selectedCharacterList = document.querySelector("#selectedCharacterList");
+  const clearPoolButton = document.querySelector("#clearPoolButton");
   const noteTooltip = document.querySelector("#noteTooltip");
   const wantedView = document.querySelector("#wantedView");
   const builderView = document.querySelector("#builderView");
@@ -164,8 +180,11 @@
     const sharedNotes = JSON.parse(JSON.stringify(isTargetShare
       ? notesForWanted(activeWantedId)
       : notes));
+    const sharedFeatured = JSON.parse(JSON.stringify(isTargetShare
+      ? featuredForWanted(activeWantedId)
+      : featured));
     try {
-      await window.GLASharing.updateUrl(sharedSelections, targetWantedId, sharedNotes);
+      await window.GLASharing.updateUrl(sharedSelections, targetWantedId, sharedNotes, sharedFeatured);
     } catch (error) {
       console.error("Could not update the share link.", error);
       if (revision === shareUpdateRevision) showToast(shareErrorMessage(error));
@@ -201,6 +220,10 @@
     };
   }
 
+  function featuredForWanted(wantedId) {
+    return featured[wantedId] ? { [wantedId]: featured[wantedId] } : {};
+  }
+
   function renderWanteds() {
     const search = wantedSearch.value.trim().toLowerCase();
     const visible = wanteds.filter(wanted => {
@@ -225,7 +248,7 @@
           <div class="wanted-info">
             <strong>${escapeHtml(wanted.name)}</strong>
             <span class="selection-count ${selected.length ? "has-selection" : ""}">
-              ${selected.length ? `${selected.length} ${selected.length === 1 ? "personagem selecionado" : "personagens selecionados"}` : "Sem seleção"}
+              ${selected.length ? `${selected.length} ${selected.length === 1 ? "personagem na pool" : "personagens na pool"}` : "Pool vazia"}
             </span>
           </div>
           <div class="mini-avatars">${minis}</div>
@@ -292,7 +315,7 @@
     }).join("") + reservedSlots;
     if (!visible.length) {
       const message = availableMatches.length
-        ? "Todos os personagens encontrados já estão na equipe."
+        ? "Todos os personagens encontrados já estão nesta pool."
         : matches.length && uniqueCharacterUsage
           ? "Os personagens encontrados já estão reservados em outros Wanteds."
           : "Nenhum personagem encontrado com esses filtros.";
@@ -307,10 +330,8 @@
   function renderSelectedCharacters(wanted) {
     hideNoteTooltip();
     const selectedIds = selections[wanted.id] || [];
-    const count = document.querySelector("#selectedPanelCount");
     const list = document.querySelector("#selectedCharacterList");
     const panel = document.querySelector("#selectedPanel");
-    count.textContent = String(selectedIds.length);
     if (!selectedIds.length) {
       panel.classList.add("hidden");
       list.innerHTML = "";
@@ -321,20 +342,26 @@
       const character = characterById(characterId);
       if (!character) return "";
       const isUsed = usedCharacters.has(character.id);
+      const isFeatured = featured[wanted.id] === character.id;
       const note = window.GLASelection.getCharacterNote(notes, wanted.id, character.id);
       const usedAction = isUsed ? "Marcar como disponível novamente" : "Marcar como usado";
       return `
-        <div class="selected-character-chip ${isUsed ? "used" : ""} ${note ? "has-note" : ""}" data-selected-character="${character.id}">
+        <div class="selected-character-chip ${isUsed ? "used" : ""} ${isFeatured ? "featured" : ""} ${note ? "has-note" : ""}" data-selected-character="${character.id}">
           <button class="selected-character-toggle" type="button" aria-pressed="${isUsed}"
             aria-label="${usedAction}: ${escapeHtml(character.name)} nesta semana" title="${usedAction} nesta semana">
             <img src="./${escapeHtml(character.image)}" alt="">
             <span class="selected-character-name">${escapeHtml(character.name)}</span>
             <span class="character-used-overlay" aria-hidden="true">×</span>
+            ${isFeatured ? `<span class="selected-character-featured-badge" aria-hidden="true">Melhor Pick</span>` : ""}
           </button>
           <button class="selected-character-note-button ${note ? "has-note" : ""}" type="button"
             aria-label="${note ? "Editar nota de" : "Adicionar nota para"} ${escapeHtml(character.name)}"
             title="${note ? "Editar nota" : "Adicionar nota"}">✎</button>
-          <button class="selected-character-remove" type="button" aria-label="Remover ${escapeHtml(character.name)}" title="Remover da equipe">×</button>
+          <button class="selected-character-featured-button ${isFeatured ? "is-featured" : ""}" type="button"
+            aria-pressed="${isFeatured}"
+            aria-label="${isFeatured ? "Remover melhor pick de" : "Marcar como melhor pick"} ${escapeHtml(character.name)} para ${escapeHtml(wanted.name)}"
+            title="${isFeatured ? "Melhor pick para" : "Marcar como melhor pick para"} ${escapeHtml(wanted.name)}">${isFeatured ? "★" : "☆"}</button>
+          <button class="selected-character-remove" type="button" aria-label="Remover ${escapeHtml(character.name)}" title="Remover da pool">×</button>
           ${note ? `<div class="selected-character-note-preview" tabindex="0" role="note"
             aria-label="Nota completa de ${escapeHtml(character.name)}: ${escapeHtml(note)}"
             data-note-tooltip="${escapeHtml(note)}">${escapeHtml(note)}</div>` : ""}
@@ -455,9 +482,9 @@
     document.querySelector("#builderHero").innerHTML = `
       <img src="./${escapeHtml(image ? image.image : "")}" alt="${escapeHtml(wanted.name)}">
       <div>
-        <p class="eyebrow">Wanted alvo</p>
+        <p class="eyebrow">Oponente · luta 1v1</p>
         <h2>${escapeHtml(wanted.name)}</h2>
-        <p>Escolha os personagens que deseja levar para este confronto.</p>
+        <p class="builder-hero-copy">Marque os personagens que você tem disponíveis para este duelo.</p>
         <div class="wanted-hero-actions">
           <button class="wanted-share-button wanted-note-button" id="wantedNoteButton" type="button"></button>
           <button class="wanted-share-button" id="shareWantedButton" type="button"
@@ -497,11 +524,38 @@
     const wasSelected = (selections[wanted.id] || []).includes(characterId);
     selections = window.GLASelection.toggle(selections, wanted.id, characterId);
     window.GLASelection.save(selections);
+    featured = window.GLASelection.saveFeatured(featured, selections);
     if (!wasSelected) characterSearch.value = "";
     if (wasSelected) notes = window.GLASelection.setNote(notes, wanted.id, characterId, "");
     notes = window.GLASelection.saveNotes(notes, selections);
     updateShareUrl();
     renderCharacters(true);
+  }
+
+  function clearCurrentPool() {
+    const wanted = wantedById(activeWantedId);
+    if (!wanted || !(selections[wanted.id] || []).length) return;
+
+    delete selections[wanted.id];
+    window.GLASelection.save(selections);
+    notes = window.GLASelection.saveNotes(notes, selections);
+    featured = window.GLASelection.saveFeatured(featured, selections);
+    renderWanteds();
+    updateShareUrl();
+    renderCharacters(true);
+    showToast(`Pool de ${wanted.name} limpa.`);
+  }
+
+  function toggleFeaturedCharacter(characterId) {
+    const wanted = wantedById(activeWantedId);
+    if (!wanted) return;
+    featured = window.GLASelection.toggleFeatured(featured, wanted.id, characterId);
+    featured = window.GLASelection.saveFeatured(featured, selections);
+    renderSelectedCharacters(wanted);
+    updateShareUrl();
+    showToast(featured[wanted.id] === characterId
+      ? `${characterById(characterId).name} marcado como melhor pick para ${wanted.name}.`
+      : `Melhor pick removido de ${wanted.name}.`);
   }
 
   function toggleCharacterUsed(characterId) {
@@ -576,7 +630,12 @@
     const button = document.querySelector("#shareWantedButton");
     await withBusyButton(button, async () => {
       try {
-        await window.GLASharing.copy({ [activeWantedId]: wantedSelections }, activeWantedId, wantedNotes);
+        await window.GLASharing.copy(
+          { [activeWantedId]: wantedSelections },
+          activeWantedId,
+          wantedNotes,
+          featuredForWanted(activeWantedId)
+        );
         showToast("Link somente deste Wanted copiado!");
       } catch (error) {
         showToast(shareErrorMessage(error));
@@ -611,7 +670,9 @@
     const chip = event.target.closest("[data-selected-character]");
     if (!chip) return;
     const characterId = chip.dataset.selectedCharacter;
-    if (event.target.closest(".selected-character-note-button")) {
+    if (event.target.closest(".selected-character-featured-button")) {
+      toggleFeaturedCharacter(characterId);
+    } else if (event.target.closest(".selected-character-note-button")) {
       openCharacterNote(characterId);
     } else if (event.target.closest(".selected-character-remove")) {
       toggleCharacter(characterId);
@@ -692,17 +753,19 @@
     selections = {};
     window.GLASelection.clear();
     notes = window.GLASelection.saveNotes(notes, selections);
+    featured = window.GLASelection.saveFeatured({}, selections);
     renderWanteds();
     updateShareUrl();
     if (activeWantedId) renderCharacters(true);
     showToast("Todas as seleções foram removidas.");
   });
+  clearPoolButton.addEventListener("click", clearCurrentPool);
 
   document.querySelector("#copyButton").addEventListener("click", async event => {
     const button = event.currentTarget;
     await withBusyButton(button, async () => {
       try {
-        await window.GLASharing.copy(selections, null, notes);
+        await window.GLASharing.copy(selections, null, notes, featured);
         showToast("Link copiado para a área de transferência!");
       } catch (error) {
         showToast(shareErrorMessage(error));
@@ -718,7 +781,7 @@
     const button = event.currentTarget;
     await withBusyButton(button, async () => {
       try {
-        await window.GLASharing.nativeShare(selections, null, notes);
+        await window.GLASharing.nativeShare(selections, null, notes, featured);
         showToast("Compartilhamento enviado!");
       } catch (error) {
         if (error.name !== "AbortError") showToast(shareErrorMessage(error));
